@@ -36,7 +36,8 @@ module.exports = async function handler(req, res) {
         phone: doc.phone || "",
         organization: doc.organization || "",
         product: doc.product || "",
-        notes: doc.notes || "",
+        note: doc.note || doc.notes || "",
+        notes: doc.note || doc.notes || "",
         status: doc.status || "new",
         created_at: doc.created_at || new Date().toISOString(),
       }));

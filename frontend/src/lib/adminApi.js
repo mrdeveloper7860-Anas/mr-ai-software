@@ -145,6 +145,10 @@ export const recordEarlyAccessLocally = (ea) => {
   return newItem;
 };
 
+const isLocalDev = () =>
+  typeof window !== "undefined" &&
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
 export const getStoredToken = () => {
   return localStorage.getItem(TOKEN_KEY);
 };
@@ -159,7 +163,25 @@ export const getAdminUser = () => {
 };
 
 export const isAdminAuthenticated = () => {
-  return !!getStoredToken();
+  const token = getStoredToken();
+  if (!token) return false;
+  if (token.startsWith("mock-token-")) {
+    return isLocalDev();
+  }
+  const parts = token.split(".");
+  if (parts.length === 2) {
+    try {
+      const base64 = parts[0].replace(/-/g, "+").replace(/_/g, "/");
+      const payload = JSON.parse(atob(base64));
+      if (payload.exp && payload.exp < Date.now()) {
+        adminLogout();
+        return false;
+      }
+    } catch {
+      // Allow server-verified opaque/python tokens
+    }
+  }
+  return true;
 };
 
 export const adminLogout = () => {
@@ -171,9 +193,9 @@ export const adminLogin = async (usernameOrEmail, password) => {
   const baseUrl = getApiBaseUrl();
   const input = usernameOrEmail.trim().toLowerCase();
 
-  // Try real backend API first
+  let res;
   try {
-    const res = await fetch(`${baseUrl}/api/admin/login`, {
+    res = await fetch(`${baseUrl}/api/admin/login`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -181,175 +203,150 @@ export const adminLogin = async (usernameOrEmail, password) => {
         password: password,
       }),
     });
-
-    if (res.ok) {
-      const data = await res.json();
-      localStorage.setItem(TOKEN_KEY, data.token);
-      localStorage.setItem(USER_KEY, JSON.stringify({
-        email: data.email,
-        username: data.username,
-        name: data.name || "Administrator",
-      }));
-      return { success: true, user: data };
-    }
   } catch (err) {
-    console.warn("Backend API not reachable, evaluating fallback auth:", err);
-  }
-
-  // Resilient fallback authentication for offline / dev preview testing
-  const validUsers = ["admin@mrai.in", "admin", "mrdeveloper7860@gmail.com"];
-  if (validUsers.includes(input) && password === "Admin@MR2026!") {
-    const fallbackToken = `mock-token-${Date.now()}`;
-    const fallbackUser = {
-      email: input.includes("@") ? input : "admin@mrai.in",
-      username: "admin",
-      name: "MR AI Administrator",
-    };
-    localStorage.setItem(TOKEN_KEY, fallbackToken);
-    localStorage.setItem(USER_KEY, JSON.stringify(fallbackUser));
-    return { success: true, user: fallbackUser };
-  }
-
-  throw new Error("Invalid username or password. Please check your credentials.");
-};
-
-export const fetchAllInquiries = async () => {
-  const baseUrl = getApiBaseUrl();
-  const token = getStoredToken();
-
-  try {
-    const res = await fetch(`${baseUrl}/api/admin/inquiries`, {
-      headers: {
-        "Authorization": `Bearer ${token}`,
-      },
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        saveLocalInquiries(data);
-        return data;
+    if (isLocalDev()) {
+      const validUsers = ["admin@mrai.in", "admin", "mrdeveloper7860@gmail.com"];
+      if (validUsers.includes(input) && password === "Admin@MR2026!") {
+        const fallbackToken = `mock-token-${Date.now()}`;
+        const fallbackUser = {
+          email: input.includes("@") ? input : "admin@mrai.in",
+          username: "admin",
+          name: "MR AI Administrator",
+        };
+        localStorage.setItem(TOKEN_KEY, fallbackToken);
+        localStorage.setItem(USER_KEY, JSON.stringify(fallbackUser));
+        return { success: true, user: fallbackUser };
       }
     }
-  } catch (err) {
-    console.warn("Backend inquiries fetch failed, loading local storage:", err);
+    throw new Error("Unable to reach authentication server. Please try again.");
   }
 
-  return getLocalInquiries();
+  const data = await res.json().catch(() => ({}));
+  if (res.ok && data.token) {
+    localStorage.setItem(TOKEN_KEY, data.token);
+    localStorage.setItem(
+      USER_KEY,
+      JSON.stringify({
+        email: data.email || data.user?.email,
+        username: data.username || data.user?.username,
+        name: data.name || data.user?.name || "Administrator",
+      })
+    );
+    return { success: true, user: data };
+  }
+
+  throw new Error(data.error || data.detail || "Invalid username or password. Please check your credentials.");
 };
 
-export const fetchAllEarlyAccess = async () => {
+const fetchAdminCollection = async (endpoint, localGetter, localSaver) => {
   const baseUrl = getApiBaseUrl();
   const token = getStoredToken();
 
+  let res;
   try {
-    const res = await fetch(`${baseUrl}/api/admin/early-access`, {
+    res = await fetch(`${baseUrl}${endpoint}`, {
       headers: {
-        "Authorization": `Bearer ${token}`,
+        Authorization: `Bearer ${token}`,
       },
     });
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data)) {
-        saveLocalEarlyAccess(data);
-        return data;
-      }
+  } catch (err) {
+    if (isLocalDev()) {
+      return localGetter();
     }
-  } catch (err) {
-    console.warn("Backend early access fetch failed, loading local storage:", err);
+    throw new Error("Network error: could not connect to the server.");
   }
 
-  return getLocalEarlyAccess();
+  if (res.status === 401) {
+    adminLogout();
+    const authErr = new Error("Your admin session has expired. Please sign in again.");
+    authErr.isAuthError = true;
+    throw authErr;
+  }
+
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const detail = data?.details || data?.error || data?.detail || `Server error (${res.status})`;
+    throw new Error(detail);
+  }
+
+  if (Array.isArray(data)) {
+    localSaver(data);
+    return data;
+  }
+  throw new Error("Unexpected response format from server.");
 };
 
-export const updateInquiryStatus = async (id, status) => {
+export const fetchAllInquiries = () =>
+  fetchAdminCollection("/api/admin/inquiries", getLocalInquiries, saveLocalInquiries);
+
+export const fetchAllEarlyAccess = () =>
+  fetchAdminCollection("/api/admin/early-access", getLocalEarlyAccess, saveLocalEarlyAccess);
+
+const mutateAdminItem = async (endpoint, method, body, onLocalFallback) => {
   const baseUrl = getApiBaseUrl();
   const token = getStoredToken();
 
-  // Update in local cache
-  const list = getLocalInquiries();
-  const updated = list.map((item) => (item.id === id ? { ...item, status } : item));
-  saveLocalInquiries(updated);
-
+  let res;
   try {
-    await fetch(`${baseUrl}/api/admin/inquiries/${id}`, {
-      method: "PATCH",
+    res = await fetch(`${baseUrl}${endpoint}`, {
+      method,
       headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`,
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ status }),
+      ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch (err) {
-    console.warn("Remote status update failed, local copy updated:", err);
+    if (isLocalDev()) {
+      onLocalFallback();
+      return true;
+    }
+    throw new Error("Network error while updating record.");
   }
+
+  if (res.status === 401) {
+    adminLogout();
+    const authErr = new Error("Your admin session has expired. Please sign in again.");
+    authErr.isAuthError = true;
+    throw authErr;
+  }
+
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(data.details || data.error || `Request failed (${res.status})`);
+  }
+
+  onLocalFallback();
   return true;
 };
 
-export const deleteInquiry = async (id) => {
-  const baseUrl = getApiBaseUrl();
-  const token = getStoredToken();
+export const updateInquiryStatus = (id, status) =>
+  mutateAdminItem(`/api/admin/inquiries/${id}`, "PATCH", { status }, () => {
+    const updated = getLocalInquiries().map((item) =>
+      item.id === id ? { ...item, status } : item
+    );
+    saveLocalInquiries(updated);
+  });
 
-  // Delete from local cache
-  const list = getLocalInquiries();
-  const updated = list.filter((item) => item.id !== id);
-  saveLocalInquiries(updated);
+export const deleteInquiry = (id) =>
+  mutateAdminItem(`/api/admin/inquiries/${id}`, "DELETE", null, () => {
+    const updated = getLocalInquiries().filter((item) => item.id !== id);
+    saveLocalInquiries(updated);
+  });
 
-  try {
-    await fetch(`${baseUrl}/api/admin/inquiries/${id}`, {
-      method: "DELETE",
-      headers: {
-        "Authorization": `Bearer ${token}`,
-      },
-    });
-  } catch (err) {
-    console.warn("Remote delete failed, local copy removed:", err);
-  }
-  return true;
-};
+export const updateEarlyAccessStatus = (id, status) =>
+  mutateAdminItem(`/api/admin/early-access/${id}`, "PATCH", { status }, () => {
+    const updated = getLocalEarlyAccess().map((item) =>
+      item.id === id ? { ...item, status } : item
+    );
+    saveLocalEarlyAccess(updated);
+  });
 
-export const updateEarlyAccessStatus = async (id, status) => {
-  const baseUrl = getApiBaseUrl();
-  const token = getStoredToken();
-
-  const list = getLocalEarlyAccess();
-  const updated = list.map((item) => (item.id === id ? { ...item, status } : item));
-  saveLocalEarlyAccess(updated);
-
-  try {
-    await fetch(`${baseUrl}/api/admin/early-access/${id}`, {
-      method: "PATCH",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${token}`,
-      },
-      body: JSON.stringify({ status }),
-    });
-  } catch (err) {
-    console.warn("Remote early access status update failed, local copy updated:", err);
-  }
-  return true;
-};
-
-export const deleteEarlyAccess = async (id) => {
-  const baseUrl = getApiBaseUrl();
-  const token = getStoredToken();
-
-  const list = getLocalEarlyAccess();
-  const updated = list.filter((item) => item.id !== id);
-  saveLocalEarlyAccess(updated);
-
-  try {
-    await fetch(`${baseUrl}/api/admin/early-access/${id}`, {
-      method: "DELETE",
-      headers: {
-        "Authorization": `Bearer ${token}`,
-      },
-    });
-  } catch (err) {
-    console.warn("Remote early access delete failed, local copy removed:", err);
-  }
-  return true;
-};
+export const deleteEarlyAccess = (id) =>
+  mutateAdminItem(`/api/admin/early-access/${id}`, "DELETE", null, () => {
+    const updated = getLocalEarlyAccess().filter((item) => item.id !== id);
+    saveLocalEarlyAccess(updated);
+  });
 
 export const exportToCSV = (data, filename) => {
   if (!data || !data.length) return;

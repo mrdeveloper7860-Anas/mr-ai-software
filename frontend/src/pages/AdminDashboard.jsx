@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ShieldCheck, LogOut, RefreshCw, Search, Download, Trash2, Mail, Phone,
@@ -54,9 +54,11 @@ const AdminDashboard = () => {
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedItem, setSelectedItem] = useState(null); // for modal
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
+  const [error, setError] = useState("");
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
     setLoading(true);
+    setError("");
     try {
       const [inqData, eaData] = await Promise.all([
         fetchAllInquiries(),
@@ -66,14 +68,19 @@ const AdminDashboard = () => {
       setEarlyAccess(eaData);
     } catch (err) {
       console.error("Error loading dashboard data:", err);
+      if (err.isAuthError) {
+        navigate("/admin/login", { replace: true });
+        return;
+      }
+      setError(err.message || "Failed to load inquiries from database.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [navigate]);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const handleLogout = () => {
     adminLogout();
@@ -81,33 +88,63 @@ const AdminDashboard = () => {
   };
 
   const handleStatusChange = async (id, newStatus, isEarlyAccess = false) => {
+    const previousList = isEarlyAccess ? earlyAccess : inquiries;
+    setError("");
     if (isEarlyAccess) {
       setEarlyAccess((prev) =>
         prev.map((item) => (item.id === id ? { ...item, status: newStatus } : item))
       );
-      await updateEarlyAccessStatus(id, newStatus);
     } else {
       setInquiries((prev) =>
         prev.map((item) => (item.id === id ? { ...item, status: newStatus } : item))
       );
-      await updateInquiryStatus(id, newStatus);
     }
     if (selectedItem?.id === id) {
       setSelectedItem((prev) => ({ ...prev, status: newStatus }));
     }
+    try {
+      if (isEarlyAccess) {
+        await updateEarlyAccessStatus(id, newStatus);
+      } else {
+        await updateInquiryStatus(id, newStatus);
+      }
+    } catch (err) {
+      if (err.isAuthError) {
+        navigate("/admin/login", { replace: true });
+        return;
+      }
+      if (isEarlyAccess) setEarlyAccess(previousList);
+      else setInquiries(previousList);
+      setError(err.message || "Failed to update status.");
+    }
   };
 
   const handleDelete = async (id, isEarlyAccess = false) => {
+    const previousList = isEarlyAccess ? earlyAccess : inquiries;
+    setError("");
     if (isEarlyAccess) {
       setEarlyAccess((prev) => prev.filter((item) => item.id !== id));
-      await deleteEarlyAccess(id);
     } else {
       setInquiries((prev) => prev.filter((item) => item.id !== id));
-      await deleteInquiry(id);
     }
     setConfirmDeleteId(null);
     if (selectedItem?.id === id) {
       setSelectedItem(null);
+    }
+    try {
+      if (isEarlyAccess) {
+        await deleteEarlyAccess(id);
+      } else {
+        await deleteInquiry(id);
+      }
+    } catch (err) {
+      if (err.isAuthError) {
+        navigate("/admin/login", { replace: true });
+        return;
+      }
+      if (isEarlyAccess) setEarlyAccess(previousList);
+      else setInquiries(previousList);
+      setError(err.message || "Failed to delete item.");
     }
   };
 
@@ -136,7 +173,7 @@ const AdminDashboard = () => {
         (item.email || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
         (item.organization || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
         (item.product || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (item.note || "").toLowerCase().includes(searchTerm.toLowerCase());
+        (item.note || item.notes || "").toLowerCase().includes(searchTerm.toLowerCase());
 
       const itemStatus = item.status || "new";
       const matchesStatus = statusFilter === "all" || itemStatus === statusFilter;
@@ -238,6 +275,29 @@ const AdminDashboard = () => {
               </button>
             </div>
           </div>
+
+          {/* Database / API Error Banner */}
+          {error && (
+            <div
+              role="alert"
+              className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs sm:text-sm text-rose-200"
+            >
+              <div className="flex items-start gap-3">
+                <AlertCircle size={18} className="shrink-0 mt-0.5 text-rose-400" />
+                <div>
+                  <p className="font-semibold text-rose-300">Unable to sync with central database</p>
+                  <p className="text-rose-200/80 mt-0.5 break-all">{error}</p>
+                </div>
+              </div>
+              <button
+                onClick={loadData}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/30 text-xs font-medium text-rose-100 transition-colors"
+              >
+                <RefreshCw size={13} />
+                Retry
+              </button>
+            </div>
+          )}
 
           {/* Metric KPI Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
@@ -543,7 +603,7 @@ const AdminDashboard = () => {
                             </td>
                             <td className="py-3.5 px-4 max-w-xs">
                               <p className="truncate text-slate-300 text-xs">
-                                {item.note || "—"}
+                                {item.note || item.notes || "—"}
                               </p>
                             </td>
                             <td className="py-3.5 px-4 whitespace-nowrap">
@@ -672,7 +732,7 @@ const AdminDashboard = () => {
                     {selectedItem.isEarlyAccess ? "Applicant Note / Requirements:" : "Project Description:"}
                   </h4>
                   <div className="p-4 rounded-xl bg-navy-800 border border-white/[0.06] text-slate-200 leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap">
-                    {selectedItem.message || selectedItem.note || "No additional message provided."}
+                    {selectedItem.message || selectedItem.note || selectedItem.notes || "No additional message provided."}
                   </div>
                 </div>
 

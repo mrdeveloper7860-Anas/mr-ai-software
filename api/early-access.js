@@ -18,12 +18,13 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const { name, email, phone, organization, product, notes } = req.body || {};
+    const { name, email, phone, organization, product, note, notes } = req.body || {};
 
     if (!name || !email) {
       return res.status(400).json({ error: "Name and email are required" });
     }
 
+    const normalizedNote = note || notes ? String(note || notes).trim() : "";
     const { db } = await connectToDatabase();
     const doc = {
       name: String(name).trim(),
@@ -31,7 +32,8 @@ module.exports = async function handler(req, res) {
       phone: phone ? String(phone).trim() : "",
       organization: organization ? String(organization).trim() : "",
       product: product ? String(product).trim() : "Fee Management System",
-      notes: notes ? String(notes).trim() : "",
+      note: normalizedNote,
+      notes: normalizedNote,
       status: "new",
       created_at: new Date().toISOString(),
     };

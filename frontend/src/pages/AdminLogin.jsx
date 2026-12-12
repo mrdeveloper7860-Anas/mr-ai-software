@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useLocation, Link } from "react-router-dom";
+import { useNavigate, useLocation, Link, Navigate } from "react-router-dom";
 import { ShieldCheck, Lock, Mail, Eye, EyeOff, Loader2, AlertCircle, ArrowLeft } from "lucide-react";
 import Logo from "@/components/Logo";
 import SEO from "@/components/SEO";
@@ -19,8 +19,7 @@ const AdminLogin = () => {
 
   // If already logged in, redirect to admin
   if (isAdminAuthenticated()) {
-    navigate(from, { replace: true });
-    return null;
+    return <Navigate to={from} replace />;
   }
 
   const handleSubmit = async (e) => {

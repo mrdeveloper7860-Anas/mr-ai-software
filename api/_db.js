@@ -22,12 +22,20 @@ async function connectToDatabase() {
     serverSelectionTimeoutMS: 8000,
   });
 
-  await client.connect();
-  const db = client.db(dbName);
-
-  cachedClient = client;
-  cachedDb = db;
-  return { client, db };
+  try {
+    await client.connect();
+    const db = client.db(dbName);
+    cachedClient = client;
+    cachedDb = db;
+    return { client, db };
+  } catch (err) {
+    try {
+      await client.close();
+    } catch {}
+    cachedClient = null;
+    cachedDb = null;
+    throw err;
+  }
 }
 
 module.exports = { connectToDatabase };

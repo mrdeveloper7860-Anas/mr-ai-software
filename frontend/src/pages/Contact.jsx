@@ -37,6 +37,10 @@ const Contact = () => {
     e.preventDefault();
     if (status === "submitting" || !validate()) return;
     setStatus("submitting");
+    const isLocal =
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
     try {
       const baseUrl = getApiBaseUrl();
       const res = await fetch(`${baseUrl}/api/contact`, {
@@ -48,13 +52,22 @@ const Contact = () => {
         setStatus("success");
         return;
       }
-      console.warn("Backend API returned non-200, recording inquiry locally as fallback.");
-      recordInquiryLocally(form);
-      setStatus("success");
+      if (isLocal) {
+        console.warn("Local backend API returned non-200, recording inquiry locally for dev preview.");
+        recordInquiryLocally(form);
+        setStatus("success");
+        return;
+      }
+      setStatus("error");
     } catch (err) {
-      console.warn("Backend network error, recording inquiry locally as fallback:", err);
-      recordInquiryLocally(form);
-      setStatus("success");
+      if (isLocal) {
+        console.warn("Local backend unreachable, recording inquiry locally for dev preview:", err);
+        recordInquiryLocally(form);
+        setStatus("success");
+        return;
+      }
+      console.error("Failed to submit inquiry:", err);
+      setStatus("error");
     }
   };
 

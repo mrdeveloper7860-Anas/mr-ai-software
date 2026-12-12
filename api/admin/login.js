@@ -38,9 +38,9 @@ module.exports = async function handler(req, res) {
   }
 
   try {
-    const { username, password } = req.body || {};
-    const inputUser = String(username || "").trim().toLowerCase();
-    const inputPass = String(password || "").trim();
+    const body = req.body || {};
+    const inputUser = String(body.username || body.username_or_email || "").trim().toLowerCase();
+    const inputPass = String(body.password || "").trim();
 
     const matched = ADMIN_CREDENTIALS.some(
       (c) => c.user.toLowerCase() === inputUser && c.pass === inputPass
@@ -57,9 +57,13 @@ module.exports = async function handler(req, res) {
     return res.status(200).json({
       success: true,
       token,
+      username: inputUser.includes("@") ? inputUser.split("@")[0] : inputUser,
+      email: inputUser.includes("@") ? inputUser : "admin@mrai.in",
+      name: "Mohd Anas Siddiqui",
       user: {
         name: "Mohd Anas Siddiqui",
-        email: "mrdeveloper7860@gmail.com",
+        email: inputUser.includes("@") ? inputUser : "admin@mrai.in",
+        username: inputUser.includes("@") ? inputUser.split("@")[0] : inputUser,
         role: "Super Admin",
       },
     });

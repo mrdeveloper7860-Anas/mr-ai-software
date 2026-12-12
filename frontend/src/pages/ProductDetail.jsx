@@ -40,6 +40,10 @@ const EarlyAccessForm = ({ product }) => {
     if (Object.keys(er).length || status === "submitting") return;
     setStatus("submitting");
 
+    const isLocal =
+      typeof window !== "undefined" &&
+      (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
     try {
       const baseUrl = getApiBaseUrl();
       const res = await fetch(`${baseUrl}/api/early-access`, {
@@ -51,13 +55,22 @@ const EarlyAccessForm = ({ product }) => {
         setStatus("success");
         return;
       }
-      console.warn("Backend API returned non-200, early access recorded locally as fallback.");
-      recordEarlyAccessLocally({ ...form, product: product.slug });
-      setStatus("success");
+      if (isLocal) {
+        console.warn("Local backend returned non-200, recording early access locally for dev preview.");
+        recordEarlyAccessLocally({ ...form, product: product.slug });
+        setStatus("success");
+        return;
+      }
+      setStatus("error");
     } catch (err) {
-      console.warn("Backend network error, early access recorded locally as fallback:", err);
-      recordEarlyAccessLocally({ ...form, product: product.slug });
-      setStatus("success");
+      if (isLocal) {
+        console.warn("Local backend unreachable, recording early access locally for dev preview:", err);
+        recordEarlyAccessLocally({ ...form, product: product.slug });
+        setStatus("success");
+        return;
+      }
+      console.error("Failed to submit early access request:", err);
+      setStatus("error");
     }
   };
 
